@@ -1,0 +1,7 @@
+# build output
+/dist/
+/spice
+/spice.exe
+
+# unfinished downloads
+.spice-*/
