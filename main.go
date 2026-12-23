@@ -8,7 +8,6 @@ import (
 	"io"
 	"os"
 	"os/signal"
-	"runtime/debug"
 	"slices"
 	"strings"
 	"syscall"
@@ -18,8 +17,7 @@ import (
 	"github.com/qwrtsdev/spice/internal/ui"
 )
 
-// version is set when building a release.
-var version = ""
+const version = "0.1.0"
 
 const usage = `Spice downloads just the part of a video you want.
 
@@ -57,7 +55,7 @@ func main() {
 		fmt.Fprintf(os.Stderr, "spice: %v\nTry: spice --help\n", err)
 		os.Exit(2)
 	case mode == modeVersion:
-		fmt.Println("spice " + buildVersion())
+		fmt.Println("spice " + version)
 		return
 	}
 	if err := run(opt, mode); err != nil {
@@ -145,14 +143,4 @@ func parse(args []string) (ui.Options, mode, error) {
 		return opt, modeDemo, nil
 	}
 	return opt, modeForm, nil
-}
-
-func buildVersion() string {
-	if version != "" {
-		return version
-	}
-	if info, ok := debug.ReadBuildInfo(); ok && info.Main.Version != "" {
-		return info.Main.Version
-	}
-	return "dev"
 }
