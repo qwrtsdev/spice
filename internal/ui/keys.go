@@ -19,6 +19,8 @@ func (a *App) key(msg tea.KeyPressMsg) tea.Cmd {
 		return nil
 	}
 	switch a.state {
+	case stateSetup:
+		return a.setupKey(key)
 	case stateWorking:
 		a.workingKey(key)
 		return nil

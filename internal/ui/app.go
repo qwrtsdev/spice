@@ -24,13 +24,15 @@ type Options struct {
 	Icons      string
 	NoMotion   bool
 	FullScreen bool
+	Setup      bool
 	Extra      []string // passed straight to yt-dlp
 }
 
 type state int
 
 const (
-	stateIdle state = iota
+	stateSetup state = iota
+	stateIdle
 	stateReading
 	stateReady
 	stateWorking
@@ -83,7 +85,10 @@ type App struct {
 	log      []string
 	showLog  bool
 
-	tools setup.Status
+	tools    setup.Status
+	setupRow int
+	manual   bool
+	steps    [][]string
 }
 
 type (
@@ -126,6 +131,9 @@ func newApp(opt Options, b backend) *App {
 	a.to.SetValue(opt.End)
 	a.tools = b.Check()
 	a.enter(stateIdle)
+	if opt.Setup || !a.tools.Ready() {
+		a.enter(stateSetup)
+	}
 	a.setFocus(linkField)
 	a.resize()
 	return a
@@ -154,6 +162,9 @@ func (a *App) Saved() string {
 }
 
 func (a *App) Init() tea.Cmd {
+	if a.state == stateSetup {
+		return nil
+	}
 	return a.begin()
 }
 
@@ -191,6 +202,8 @@ func (a *App) handle(msg tea.Msg) tea.Cmd {
 		if a.noExact = !bool(msg); a.noExact {
 			a.cut = choice{items: []string{"Fast"}}
 		}
+	case installedMsg:
+		return a.installed(msg)
 	case tea.KeyPressMsg:
 		return a.key(msg)
 	case tea.PasteMsg:

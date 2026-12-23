@@ -37,6 +37,8 @@ func (a *App) View() tea.View {
 	switch {
 	case a.leaving:
 		// The form is wiped; main prints what is worth keeping.
+	case a.state == stateSetup:
+		lines = a.setupView()
 	default:
 		lines, cursor = a.formView()
 	}
@@ -269,7 +271,7 @@ func (a *App) status() []string {
 		return a.warning(errorStyle, a.icons.fail, cmp.Or(s.startErr, s.endErr))
 	}
 	if a.state == stateIdle && len(a.tools.Missing()) > 0 {
-		return a.warning(dimStyle, a.icons.warn, "YouTube may need deno. Install it if formats are missing.")
+		return a.warning(dimStyle, a.icons.warn, "YouTube may need deno. Run spice --setup to add it.")
 	}
 	return []string{""}
 }
