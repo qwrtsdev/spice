@@ -3,6 +3,7 @@ package media
 import "strings"
 
 var explanations = []struct{ match, say string }{
+	{"not a bot", "The site thinks you're a bot. Wait a while, or try again with: -- --cookies-from-browser firefox"},
 	{"sign in to confirm", "The site wants a login. Try again with: -- --cookies-from-browser firefox"},
 	{"login required", "The site wants a login. Try again with: -- --cookies-from-browser firefox"},
 	{"cookies-from-browser", "The site wants a login. Try again with: -- --cookies-from-browser firefox"},
