@@ -85,6 +85,8 @@ type App struct {
 	log      []string
 	showLog  bool
 
+	drag     drag
+	cursorY  int
 	tools    setup.Status
 	setupRow int
 	manual   bool
@@ -181,6 +183,9 @@ func (a *App) enter(s state) {
 	a.state, a.since = s, time.Now()
 	a.armed = time.Time{}
 	a.flash = ""
+	if s != stateReady {
+		a.drag = drag{}
+	}
 }
 
 func (a *App) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -208,6 +213,8 @@ func (a *App) handle(msg tea.Msg) tea.Cmd {
 		return a.key(msg)
 	case tea.PasteMsg:
 		return a.paste(msg)
+	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg, tea.CursorPositionMsg:
+		return a.mouse(msg)
 	case readMsg:
 		if msg.task == a.task {
 			a.finishRead(msg)

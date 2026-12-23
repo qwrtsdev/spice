@@ -48,6 +48,12 @@ func (a *App) View() tea.View {
 	v := tea.NewView(strings.Join(lines, "\n"))
 	v.AltScreen = a.opt.FullScreen
 	v.Cursor = cursor
+	if cursor != nil {
+		a.cursorY = cursor.Y
+	}
+	if a.state == stateReady && !a.leaving {
+		v.MouseMode = tea.MouseModeCellMotion
+	}
 	return v
 }
 
