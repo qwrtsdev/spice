@@ -1,0 +1,412 @@
+package ui
+
+import (
+	"cmp"
+	"fmt"
+	"math"
+	"path/filepath"
+	"strings"
+	"time"
+
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
+	"github.com/charmbracelet/x/ansi"
+
+	"github.com/qwrtsdev/spice/internal/download"
+	"github.com/qwrtsdev/spice/internal/timecode"
+)
+
+// The form never moves: every row keeps its place from the first frame to the last.
+const (
+	maxWidth    = 84
+	maxRuler    = 72
+	margin      = 2
+	labelColumn = 4
+	valueColumn = 13
+	noteColumn  = 29
+	rulerRow    = 7
+	logRows     = 8
+)
+
+// fieldRows is the row of each field, in the order of the field constants.
+var fieldRows = [fieldCount]int{1, 9, 10, 11, 12}
+
+func (a *App) View() tea.View {
+	var lines []string
+	var cursor *tea.Cursor
+	switch {
+	case a.leaving:
+		// The form is wiped; main prints what is worth keeping.
+	default:
+		lines, cursor = a.formView()
+	}
+	for i, l := range lines {
+		lines[i] = ansi.Truncate(l, max(a.width, 1), "")
+	}
+	v := tea.NewView(strings.Join(lines, "\n"))
+	v.AltScreen = a.opt.FullScreen
+	v.Cursor = cursor
+	return v
+}
+
+func (a *App) formView() ([]string, *tea.Cursor) {
+	r := a.ruler()
+	lines := []string{
+		"",
+		a.row(linkField, "Link", a.link.View(), ""),
+		"",
+		a.title(),
+		a.detail(),
+		"",
+		"  " + r.labels(),
+		"  " + r.line(),
+		"",
+		a.row(qualityField, "Quality", a.choiceView(a.quality), a.qualityNote()),
+		a.row(fromField, "From", a.from.View(), a.fromNote()),
+		a.row(toField, "To", a.to.View(), a.toNote()),
+		a.row(cutField, "Cut", a.choiceView(a.cut), a.cutNote()),
+		"",
+	}
+	lines = append(lines, a.status()...)
+	lines = append(lines, a.hints())
+	if a.showLog {
+		lines = append(lines, a.logView(len(lines))...)
+	}
+	if !a.editing() {
+		return lines, nil
+	}
+	cursor := tea.NewCursor(0, 0)
+	if in := a.input(); in != nil {
+		cursor = in.Cursor()
+	}
+	cursor.X += valueColumn
+	cursor.Y = fieldRows[a.focus]
+	return lines, cursor
+}
+
+// editing reports whether the form takes input right now.
+func (a *App) editing() bool {
+	return a.state == stateIdle || a.state == stateReading || a.state == stateReady
+}
+
+func (a *App) row(f field, label, value, note string) string {
+	mark, style := " ", dimStyle
+	if a.editing() && a.focus == f {
+		mark, style = brightStyle.Render(a.icons.mark), brightStyle
+	}
+	line := "  " + mark + " " + style.Render(label)
+	line = pad(line, valueColumn) + value
+	if note != "" {
+		line = pad(line, max(noteColumn, ansi.StringWidth(line)+2)) + note
+	}
+	return line
+}
+
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", max(width-ansi.StringWidth(s), 0))
+}
+
+func (a *App) choiceView(c choice) string {
+	if len(c.items) == 0 {
+		return dimStyle.Render("-")
+	}
+	side := func(symbol string, more bool) string {
+		if more && a.editing() {
+			return accentStyle.Render(symbol)
+		}
+		return dimStyle.Render(symbol)
+	}
+	return side(a.icons.left, c.index > 0) + " " + c.value() + " " + side(a.icons.right, c.index < len(c.items)-1)
+}
+
+func (a *App) title() string {
+	switch {
+	case a.video.Title != "":
+		return "  " + boldStyle.Render(ansi.Truncate(a.video.Title, max(min(a.width, maxWidth)-4, 1), "…"))
+	case a.state == stateReading:
+		return "  " + dimStyle.Render("Reading the link")
+	}
+	return "  " + dimStyle.Render("No video yet")
+}
+
+func (a *App) detail() string {
+	if a.video.Title == "" {
+		return ""
+	}
+	length := "unknown length"
+	if a.video.Duration > 0 {
+		length = timecode.Format(a.video.Duration)
+	}
+	if a.video.Live {
+		length = "live now, clips may fail until it ends"
+	}
+	parts := []string{a.icons.clock + " " + length}
+	if a.video.Channel != "" {
+		parts = append(parts, a.icons.person+" "+a.video.Channel)
+	}
+	if a.hidden {
+		parts = append(parts, "some formats may be hidden, see ctrl+l")
+	}
+	return "  " + dimStyle.Render(strings.Join(parts, "   "))
+}
+
+func (a *App) qualityNote() string {
+	if len(a.video.Qualities) == 0 {
+		return ""
+	}
+	var parts []string
+	if a.quality.index == 0 && !a.pickedQuality().Audio {
+		parts = append(parts, "best available")
+	}
+	if a.pickedQuality().Audio {
+		parts = append(parts, "original format")
+	}
+	if s := a.span(); s.ok() {
+		if n := a.makeJob().Bytes(); n > 0 {
+			parts = append(parts, "about "+size(n))
+		}
+	}
+	return dimStyle.Render(strings.Join(parts, "   "))
+}
+
+func (a *App) fromNote() string {
+	return errorStyle.Render(a.span().startErr)
+}
+
+func (a *App) toNote() string {
+	s := a.span()
+	if s.endErr != "" {
+		return errorStyle.Render(s.endErr)
+	}
+	if n := s.length(a.video.Duration); s.ok() && n > 0 {
+		return dimStyle.Render(timecode.Format(n) + " long")
+	}
+	return ""
+}
+
+func (a *App) cutNote() string {
+	note := "may start a few seconds early"
+	switch {
+	case a.video.Title != "" && !a.makeJob().IsClip():
+		note = "not needed for the full video"
+	case a.pickedQuality().Audio:
+		note = "audio needs no exact cut"
+	case a.noExact:
+		note = "Exact needs an ffmpeg with x264"
+	case a.cut.value() == "Exact":
+		note = "starts on the frame, slower"
+	}
+	return dimStyle.Render(note)
+}
+
+// ruler collects what the line should show right now.
+func (a *App) ruler() ruler {
+	r := ruler{
+		icons: a.icons, width: max(min(a.width-2*margin, maxRuler), 12),
+		duration: a.video.Duration, age: time.Since(a.since), motion: !a.opt.NoMotion,
+		fraction: max(a.update.Fraction, 0),
+	}
+	if s := a.span(); s.ok() {
+		r.start, r.end = s.start, s.end
+	}
+	switch a.state {
+	case stateReading:
+		r.mode = rulerReading
+	case stateReady:
+		r.mode = rulerReady
+	case stateWorking:
+		r.mode = rulerWorking
+		switch a.update.Phase {
+		case download.Starting:
+			r.mode = rulerStarting
+		case download.Joining, download.Checking:
+			r.fraction = 1
+		}
+	case stateDone:
+		r.mode, r.fraction = rulerSaved, 1
+	case stateFailed:
+		r.mode = rulerFailed
+	}
+	return r
+}
+
+func (a *App) status() []string {
+	switch a.state {
+	case stateReading:
+		return []string{"  Asking yt-dlp about the link"}
+	case stateWorking:
+		lines := []string{"  " + a.workingStatus()}
+		if a.slow {
+			lines = append(lines, a.warning(warnStyle, a.icons.warn, "This clip is slow. The full video may be faster: press f")...)
+		}
+		if !a.armed.IsZero() {
+			lines = append(lines, a.warning(warnStyle, a.icons.warn, "Press esc again to stop and delete the unfinished part")...)
+		}
+		return lines
+	case stateDone:
+		facts := []string{size(a.result.Bytes)}
+		if a.result.Length > 0 {
+			facts = append(facts, timecode.Format(a.result.Length.Round(time.Second))+" long")
+		}
+		if a.flash != "" {
+			facts = append(facts, a.flash)
+		}
+		return []string{
+			"  " + okStyle.Render(a.icons.ok+" Saved") + "  " + dimStyle.Render(strings.Join(facts, "   ")),
+			"  " + a.shorten(filepath.Base(a.result.Path)),
+		}
+	case stateFailed:
+		return a.warning(errorStyle, a.icons.fail, a.problem)
+	}
+	if a.problem != "" {
+		return a.warning(errorStyle, a.icons.fail, a.problem)
+	}
+	if a.flash != "" {
+		return []string{"  " + okStyle.Render(a.flash)}
+	}
+	// In a narrow window the note beside a time is cut off, so say it here.
+	if s := a.span(); !s.ok() && noteColumn+len(s.startErr+s.endErr) > a.width {
+		return a.warning(errorStyle, a.icons.fail, cmp.Or(s.startErr, s.endErr))
+	}
+	if a.state == stateIdle && len(a.tools.Missing()) > 0 {
+		return a.warning(dimStyle, a.icons.warn, "YouTube may need deno. Install it if formats are missing.")
+	}
+	return []string{""}
+}
+
+func (a *App) shorten(s string) string {
+	return ansi.Truncate(s, max(a.width-4, 1), "…")
+}
+
+// warning wraps a message, because error texts can be long.
+func (a *App) warning(style lipgloss.Style, icon, text string) []string {
+	var out []string
+	for i, l := range strings.Split(ansi.Wrap(text, max(min(a.width, maxWidth)-6, 10), ""), "\n") {
+		if i == 0 {
+			l = icon + " " + l
+		} else {
+			l = "  " + l
+		}
+		out = append(out, "  "+style.Render(l))
+	}
+	return out
+}
+
+func (a *App) workingStatus() string {
+	u := a.update
+	name := map[download.Phase]string{
+		download.Starting: "Starting", download.Downloading: "Downloading", download.Joining: "Joining video and audio",
+		download.Cutting: "Cutting your clip", download.Checking: "Checking the file",
+	}[u.Phase]
+	if a.job.Full && u.Phase == download.Downloading {
+		name = "Downloading the full video"
+	}
+	parts := []string{name}
+	if u.Fraction >= 0 && (u.Phase == download.Downloading || u.Phase == download.Cutting) {
+		parts = append(parts, boldStyle.Render(fmt.Sprintf("%d%%", int(math.Floor(u.Fraction*100)))))
+	}
+	var facts []string
+	if u.At > 0 {
+		at := timecode.Format(u.At.Truncate(time.Second))
+		if n := a.job.Length(); n > 0 {
+			at += " of " + timecode.Format(n)
+		}
+		facts = append(facts, at)
+	} else if u.Bytes > 0 {
+		facts = append(facts, size(u.Bytes))
+	}
+	if busy := time.Since(a.firstAt); !a.firstAt.IsZero() && busy > 2*time.Second {
+		if u.At > 0 {
+			facts = append(facts, fmt.Sprintf("%.1fx speed", a.rate()))
+		} else if n := float64(u.Bytes-a.firstPos.Bytes) / busy.Seconds(); n > 0 {
+			facts = append(facts, size(int64(n))+"/s")
+		}
+		if done := u.Fraction - max(a.firstPos.Fraction, 0); done > 0.005 && u.Fraction < 1 {
+			left := time.Duration(float64(busy) / done * (1 - u.Fraction))
+			facts = append(facts, timecode.Format(left.Round(time.Second))+" left")
+		}
+	}
+	return strings.Join(append(parts, dimStyle.Render(strings.Join(facts, "   "))), "  ")
+}
+
+// hints lists only the keys that work right now, and drops what doesn't fit.
+func (a *App) hints() string {
+	var keys []string
+	switch a.state {
+	case stateIdle:
+		keys = []string{"enter read link", "tab next"}
+	case stateReading:
+		keys = []string{"esc cancel"}
+	case stateReady:
+		keys = []string{"enter download", "tab next"}
+		switch a.focus {
+		case fromField, toField:
+			keys = append(keys, "↑↓ 5 s", "pgup/pgdn 1 min")
+		case qualityField, cutField:
+			keys = append(keys, "←→ change")
+		}
+		keys = append(keys, "ctrl+y copy command")
+	case stateWorking:
+		if a.slow {
+			keys = append(keys, "f full video")
+		}
+		keys = append(keys, "esc esc stop", "ctrl+l log")
+	case stateDone:
+		keys = []string{"o open", "n new clip", "q quit"}
+	case stateFailed:
+		keys = []string{"r try again"}
+		if a.canFetchFull() {
+			keys = append(keys, "f full video, cut here")
+		}
+		keys = append(keys, "esc edit", "ctrl+l log")
+	}
+	if a.state != stateDone {
+		keys = append(keys, "ctrl+c quit")
+	}
+	return a.hintLine(keys)
+}
+
+func (a *App) hintLine(keys []string) string {
+	line := ""
+	for i, k := range keys {
+		if a.icons.name == "ascii" {
+			k = strings.NewReplacer("↑↓", "up/down", "←→", "left/right").Replace(k)
+		}
+		if i > 0 {
+			k = "   " + k
+		}
+		if ansi.StringWidth(line+k) > a.width-4 {
+			break
+		}
+		line += k
+	}
+	return "  " + dimStyle.Render(line)
+}
+
+func (a *App) logView(used int) []string {
+	out := []string{""}
+	if len(a.log) == 0 {
+		return append(out, "  "+dimStyle.Render("nothing in the log yet"))
+	}
+	// The first line is the command itself; keep it in sight.
+	out = append(out, "  "+dimStyle.Render(a.shorten(a.log[0])))
+	room := max(min(logRows, a.height-used-len(out)), 1)
+	rest := a.log[1:]
+	for _, l := range rest[max(len(rest)-room, 0):] {
+		out = append(out, "  "+dimStyle.Render(a.shorten(l)))
+	}
+	return out
+}
+
+func size(n int64) string {
+	const mb = 1 << 20
+	switch f := float64(n); {
+	case f >= 1000*mb:
+		return fmt.Sprintf("%.1f GB", f/(1<<30))
+	case f >= 10*mb:
+		return fmt.Sprintf("%.0f MB", f/mb)
+	case f >= mb:
+		return fmt.Sprintf("%.1f MB", f/mb)
+	}
+	return fmt.Sprintf("%d KB", cmp.Or(n/1024, 1))
+}
