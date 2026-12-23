@@ -396,14 +396,19 @@ func (a *App) logView(used int) []string {
 	if len(a.log) == 0 {
 		return append(out, "  "+dimStyle.Render("nothing in the log yet"))
 	}
-	// The first line is the command itself; keep it in sight.
-	out = append(out, "  "+dimStyle.Render(a.shorten(a.log[0])))
-	room := max(min(logRows, a.height-used-len(out)), 1)
-	rest := a.log[1:]
-	for _, l := range rest[max(len(rest)-room, 0):] {
-		out = append(out, "  "+dimStyle.Render(a.shorten(l)))
+	wrap := func(lines []string) (rows []string) {
+		for _, l := range lines {
+			for _, row := range strings.Split(ansi.Wrap(l, max(a.width-4, 10), ""), "\n") {
+				rows = append(rows, "  "+dimStyle.Render(row))
+			}
+		}
+		return rows
 	}
-	return out
+	// The first line is the command itself; keep it in sight.
+	out = append(out, wrap(a.log[:1])...)
+	room := max(min(logRows, a.height-used-len(out)), 1)
+	rest := wrap(a.log[max(len(a.log)-room, 1):])
+	return append(out, rest[max(len(rest)-room, 0):]...)
 }
 
 func size(n int64) string {
