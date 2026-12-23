@@ -192,10 +192,11 @@ func TestDragMovesTheNearestEnd(t *testing.T) {
 	r := newRig(t, Options{URL: "https://x.test/v", Start: "1:00:00", End: "2:00:00"})
 	r.app.Init()
 	r.until(stateReady)
+	top := len(r.app.header())
 	ruler := r.app.ruler()
 	_, hi := ruler.clip()
-	r.app.Update(tea.MouseClickMsg{X: hi + margin, Y: rulerRow, Button: tea.MouseLeft})
-	r.app.Update(tea.MouseMotionMsg{X: margin + 60, Y: rulerRow, Button: tea.MouseLeft})
+	r.app.Update(tea.MouseClickMsg{X: hi + margin, Y: top + rulerRow, Button: tea.MouseLeft})
+	r.app.Update(tea.MouseMotionMsg{X: margin + 60, Y: top + rulerRow, Button: tea.MouseLeft})
 	r.app.Update(tea.MouseReleaseMsg{})
 	if want := ruler.timeAt(60); r.app.span().end != want || r.app.span().start != time.Hour {
 		t.Errorf("span = %+v; want end %v", r.app.span(), want)
@@ -204,7 +205,7 @@ func TestDragMovesTheNearestEnd(t *testing.T) {
 	if r.app.span().start != time.Hour {
 		t.Error("moving after letting go must do nothing")
 	}
-	r.app.Update(tea.MouseClickMsg{X: 20, Y: fieldRows[cutField], Button: tea.MouseLeft})
+	r.app.Update(tea.MouseClickMsg{X: 20, Y: top + fieldRows[cutField], Button: tea.MouseLeft})
 	if r.app.focus != cutField {
 		t.Error("a click should focus the row")
 	}
@@ -260,12 +261,32 @@ func TestRowsMatchTheForm(t *testing.T) {
 	r.app.Init()
 	r.until(stateReady)
 	lines := strings.Split(r.screen(), "\n")
+	if !strings.HasPrefix(lines[0], "  spice 9.9") {
+		t.Errorf("header %q", lines[0])
+	}
+	lines = lines[len(r.app.header()):]
 	for f, name := range []string{"Link", "Quality", "From", "To", "Cut"} {
 		if !strings.Contains(lines[fieldRows[f]], name) {
 			t.Errorf("row %d is %q, not %s", fieldRows[f], lines[fieldRows[f]], name)
 		}
 	}
-	if !strings.Contains(lines[rulerRow], "[=") || !strings.HasPrefix(lines[0], "  spice 9.9") {
-		t.Errorf("header %q, ruler %q", lines[0], lines[rulerRow])
+	if !strings.Contains(lines[rulerRow], "[=") {
+		t.Errorf("ruler %q", lines[rulerRow])
+	}
+}
+
+func TestLogo(t *testing.T) {
+	for i, row := range logoPixels {
+		if len(row) != logoWidth {
+			t.Errorf("pixel row %d is %d wide", i, len(row))
+		}
+	}
+	if len(logoPixels) != 2*logoRows || len(logoGrains) != logoRows {
+		t.Errorf("%d pixel rows, %d powder rows", len(logoPixels), len(logoGrains))
+	}
+	for _, g := range logoGrains {
+		if n := len([]rune(g)); n > logoFull-logoWidth {
+			t.Errorf("powder %q is %d wide", g, n)
+		}
 	}
 }

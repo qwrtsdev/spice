@@ -33,6 +33,7 @@ func NewDemo(opt Options) *Demo {
 	d := &Demo{opt: Options{Icons: opt.Icons, NoMotion: opt.NoMotion, Version: opt.Version}, send: func(tea.Msg) {}}
 	d.opt.Icons = pickIcons(opt.Icons).name
 	d.show(0)
+	d.app.ticking = false // the first frame is asked for in Init
 	return d
 }
 
@@ -45,7 +46,7 @@ func (d *Demo) Close() { d.app.Close() }
 // Saved is empty, because a demo saves nothing.
 func (d *Demo) Saved() string { return "" }
 
-func (d *Demo) Init() tea.Cmd { return d.app.tick() }
+func (d *Demo) Init() tea.Cmd { return tea.Batch(tea.RequestBackgroundColor, d.app.tick()) }
 
 func (d *Demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
@@ -79,7 +80,7 @@ func (d *Demo) View() tea.View {
 		return v
 	}
 	name := fmt.Sprintf("demo %d/%d  %s", d.index+1, len(scenes), scenes[d.index].name)
-	keys := d.app.hintLine([]string{"ctrl+n next", "ctrl+p back", "ctrl+r replay", "ctrl+t icons: " + d.opt.Icons})
+	keys := d.app.hintLine([]hint{{"ctrl+n", "next"}, {"ctrl+p", "back"}, {"ctrl+r", "replay"}, {"ctrl+t", "icons: " + d.opt.Icons}})
 	v.Content += "\n\n  " + accentStyle.Render(name) + "\n" + keys
 	return v
 }
@@ -91,10 +92,14 @@ func (d *Demo) show(i int) tea.Cmd {
 		d.app.stop()
 		task = d.app.task // late messages from the last scene must not match this one
 	}
+	replay := d.app == nil || i == d.index
 	d.index = (i + len(scenes)) % len(scenes)
 	b := &demoBackend{}
 	d.app = newApp(d.opt, b)
 	d.app.task, d.app.send = task+1, d.send
+	if !replay {
+		d.app.opened = time.Time{}
+	}
 	if d.size.Width > 0 {
 		d.app.handle(tea.WindowSizeMsg{Width: d.size.Width, Height: d.size.Height - demoRows})
 	}

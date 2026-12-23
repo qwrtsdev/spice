@@ -58,6 +58,7 @@ type App struct {
 
 	state   state
 	since   time.Time // when the state began
+	opened  time.Time // when the app began, for the logo
 	ticking bool
 	leaving bool
 
@@ -121,7 +122,7 @@ func New(opt Options) *App { return newApp(opt, &realBackend{}) }
 func newApp(opt Options, b backend) *App {
 	a := &App{
 		opt: opt, backend: b, icons: pickIcons(opt.Icons), width: 80, height: 24,
-		send: func(tea.Msg) {},
+		send: func(tea.Msg) {}, opened: time.Now(),
 		link: newInput("paste a video link"),
 		from: newInput("start"),
 		to:   newInput("end"),
@@ -164,9 +165,9 @@ func (a *App) Saved() string {
 
 func (a *App) Init() tea.Cmd {
 	if a.state == stateSetup {
-		return nil
+		return tea.RequestBackgroundColor
 	}
-	return a.begin()
+	return tea.Batch(tea.RequestBackgroundColor, a.begin())
 }
 
 // begin runs once the tools are known to be there.
@@ -202,6 +203,8 @@ func (a *App) handle(msg tea.Msg) tea.Cmd {
 		if !a.armed.IsZero() && time.Since(a.armed) > stopWait {
 			a.armed = time.Time{}
 		}
+	case tea.BackgroundColorMsg:
+		setTheme(msg.IsDark())
 	case x264Msg:
 		if a.noExact = !bool(msg); a.noExact {
 			a.cut = choice{items: []string{"Fast"}}
@@ -241,7 +244,7 @@ func (a *App) tick() tea.Cmd {
 	}
 	wait := time.Duration(0)
 	switch {
-	case a.ruler().moving():
+	case a.ruler().moving(), !a.opt.NoMotion && time.Since(a.opened) < introTime:
 		wait = 40 * time.Millisecond
 	case a.state == stateWorking:
 		wait = time.Second // times and the slow warning still need the clock

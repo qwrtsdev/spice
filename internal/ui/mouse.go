@@ -31,7 +31,8 @@ func (a *App) mouse(msg tea.Msg) {
 }
 
 // press handles a click on a row of the form.
-func (a *App) press(x, row int) {
+func (a *App) press(x, y int) {
+	row := y - len(a.header())
 	for f, r := range fieldRows {
 		if r == row {
 			a.setFocus(field(f))

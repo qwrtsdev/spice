@@ -78,7 +78,7 @@ func (a *App) installed(msg installedMsg) tea.Cmd {
 
 // setupView is the setup screen and the keys that work on it.
 func (a *App) setupView() (lines []string, hints string) {
-	lines = []string{"", "  " + boldStyle.Render("Setup") + dimStyle.Render("  Spice works with these programs"), ""}
+	lines = []string{"  " + boldStyle.Render("Setup") + dimStyle.Render("  Spice works with these programs"), ""}
 	for _, t := range a.tools.Tools {
 		mark, where := okStyle.Render(a.icons.ok), dimStyle.Render(t.Path)
 		if t.Path == "" {
@@ -98,19 +98,19 @@ func (a *App) setupView() (lines []string, hints string) {
 			lines = append(lines, "      "+accentStyle.Render(strings.Join(s, " ")))
 		}
 	}
-	var keys []string
+	var keys []hint
 	switch {
 	case len(missing) == 0:
 		lines = append(lines, "  "+okStyle.Render("Everything is ready."))
-		keys = []string{"enter continue"}
+		keys = []hint{{"enter", "continue"}}
 	case len(steps) == 0:
 		lines = append(lines, "  Install these, then press enter: "+strings.Join(missing, ", "))
 		lines = append(lines, dimStyle.Render("  https://github.com/yt-dlp/yt-dlp/wiki/Installation"))
-		keys = []string{"enter check again"}
+		keys = []hint{{"enter", "check again"}}
 	case a.manual:
 		lines = append(lines, "  Run this in another terminal, then press enter:")
 		commands()
-		keys = []string{"enter check again", "esc back"}
+		keys = []hint{{"enter", "check again"}, {"esc", "back"}}
 	default:
 		for i, text := range []string{"Install for me (recommended)", "I'll install them myself"} {
 			mark, style := " ", textStyle
@@ -122,14 +122,14 @@ func (a *App) setupView() (lines []string, hints string) {
 				commands()
 			}
 		}
-		keys = []string{"↑↓ choose", "enter confirm"}
+		keys = []hint{{"↑↓", "choose"}, {"enter", "confirm"}}
 	}
 	lines = append(lines, "")
 	if a.problem != "" {
 		lines = append(lines, a.warning(errorStyle, a.icons.fail, a.problem)...)
 	}
 	if len(missing) > 0 && a.tools.Ready() && !a.manual {
-		keys = append(keys, "esc skip")
+		keys = append(keys, hint{"esc", "skip"})
 	}
-	return lines, a.hintLine(append(keys, "q quit"))
+	return lines, a.hintLine(append(keys, hint{"q", "quit"}))
 }

@@ -22,11 +22,14 @@ const (
 	labelColumn = 4
 	valueColumn = 13
 	noteColumn  = 29
-	rulerRow    = 8
+	formRows    = 13
+	logRows     = 6 // what the log should get at least
+	rulerRow    = 6 // from the top of the form
 )
 
-// fieldRows is the row of each field, in the order of the field constants.
-var fieldRows = [fieldCount]int{2, 10, 11, 12, 13}
+// fieldRows is the row of each field from the top of the form, in the order of
+// the field constants.
+var fieldRows = [fieldCount]int{0, 8, 9, 10, 11}
 
 // View fills the terminal: the form on top, the keys on the last row, and the
 // log in between when it is open.
@@ -45,7 +48,7 @@ func (a *App) View() tea.View {
 		v.Cursor = a.cursor()
 	}
 	// In a short window the form gives way, so messages and keys stay visible.
-	lines := append([]string{a.header()}, top...)
+	lines := append(a.header(), top...)
 	lines = append(lines[:min(len(lines), max(a.height-len(below)-1, 0))], below...)
 	if room := a.height - len(lines) - 1; a.showLog && a.state != stateSetup && room > 1 {
 		lines = append(lines, a.logView(room)...)
@@ -64,14 +67,32 @@ func (a *App) View() tea.View {
 	return v
 }
 
-func (a *App) header() string {
-	return "  " + brightStyle.Render("spice") + " " + dimStyle.Render(a.opt.Version)
+// header is the logo, or just the name where the logo would crowd out the form.
+func (a *App) header() []string {
+	need := logoRows + formRows + 3 // two rows of messages and the keys
+	if a.showLog {
+		need += logRows
+	}
+	if a.icons.name == "ascii" || a.width < logoWidth+2*margin || a.height < need {
+		return []string{"  " + brightStyle.Render("spice") + " " + dimStyle.Render(a.opt.Version), ""}
+	}
+	shown := 1.0
+	if !a.opt.NoMotion {
+		shown = ease(time.Since(a.opened), introTime)
+	}
+	lines := logo(a.opt.Version, shown, a.width-margin)
+	for i, l := range lines {
+		lines[i] = "  " + l
+	}
+	if a.height > need+1 { // room to breathe
+		lines = append(append([]string{""}, lines...), "")
+	}
+	return lines
 }
 
 func (a *App) formView() []string {
 	r := a.ruler()
 	return []string{
-		"",
 		a.row(linkField, "Link", a.link.View(), ""),
 		"",
 		a.title(),
@@ -98,7 +119,7 @@ func (a *App) cursor() *tea.Cursor {
 		cursor = in.Cursor()
 	}
 	cursor.X += valueColumn
-	cursor.Y = fieldRows[a.focus]
+	cursor.Y = len(a.header()) + fieldRows[a.focus]
 	return cursor
 }
 
@@ -321,7 +342,7 @@ func (a *App) workingStatus() string {
 	}
 	parts := []string{name}
 	if u.Fraction >= 0 && (u.Phase == download.Downloading || u.Phase == download.Cutting) {
-		parts = append(parts, boldStyle.Render(fmt.Sprintf("%d%%", int(math.Floor(u.Fraction*100)))))
+		parts = append(parts, brightStyle.Render(fmt.Sprintf("%d%%", int(math.Floor(u.Fraction*100)))))
 	}
 	var facts []string
 	if u.At > 0 {
@@ -347,58 +368,60 @@ func (a *App) workingStatus() string {
 	return strings.Join(append(parts, dimStyle.Render(strings.Join(facts, "   "))), "  ")
 }
 
-// hints lists only the keys that work right now, and drops what doesn't fit.
+// hint is a key and what it does.
+type hint struct{ key, does string }
+
+// hints lists only the keys that work right now.
 func (a *App) hints() string {
-	var keys []string
+	var keys []hint
 	switch a.state {
 	case stateIdle:
-		keys = []string{"enter read link", "tab next"}
+		keys = []hint{{"enter", "read link"}, {"tab", "next"}}
 	case stateReading:
-		keys = []string{"esc cancel"}
+		keys = []hint{{"esc", "cancel"}}
 	case stateReady:
-		keys = []string{"enter download", "tab next"}
+		keys = []hint{{"enter", "download"}, {"tab", "next"}}
 		switch a.focus {
 		case fromField, toField:
-			keys = append(keys, "↑↓ 5 s", "pgup/pgdn 1 min")
+			keys = append(keys, hint{"↑↓", "5 s"}, hint{"pgup/pgdn", "1 min"})
 		case qualityField, cutField:
-			keys = append(keys, "←→ change")
+			keys = append(keys, hint{"←→", "change"})
 		}
-		keys = append(keys, "ctrl+y copy command")
+		keys = append(keys, hint{"ctrl+y", "copy command"})
 	case stateWorking:
 		if a.slow {
-			keys = append(keys, "f full video")
+			keys = append(keys, hint{"f", "full video"})
 		}
-		keys = append(keys, "esc esc stop", "ctrl+l log")
+		keys = append(keys, hint{"esc esc", "stop"}, hint{"ctrl+l", "log"})
 	case stateDone:
-		keys = []string{"o open", "n new clip", "q quit"}
+		keys = []hint{{"o", "open"}, {"n", "new clip"}, {"q", "quit"}}
 	case stateFailed:
-		keys = []string{"r try again"}
+		keys = []hint{{"r", "try again"}}
 		if a.canFetchFull() {
-			keys = append(keys, "f full video, cut here")
+			keys = append(keys, hint{"f", "full video, cut here"})
 		}
-		keys = append(keys, "esc edit", "ctrl+l log")
+		keys = append(keys, hint{"esc", "edit"}, hint{"ctrl+l", "log"})
 	}
 	if a.state != stateDone {
-		keys = append(keys, "ctrl+c quit")
+		keys = append(keys, hint{"ctrl+c", "quit"})
 	}
 	return a.hintLine(keys)
 }
 
-func (a *App) hintLine(keys []string) string {
-	line := ""
-	for i, k := range keys {
+// hintLine drops the last keys when they don't fit.
+func (a *App) hintLine(keys []hint) string {
+	line := " "
+	for _, k := range keys {
 		if a.icons.name == "ascii" {
-			k = strings.NewReplacer("↑↓", "up/down", "←→", "left/right").Replace(k)
+			k.key = strings.NewReplacer("↑↓", "up/down", "←→", "left/right").Replace(k.key)
 		}
-		if i > 0 {
-			k = "   " + k
-		}
-		if ansi.StringWidth(line+k) > a.width-4 {
+		next := " " + accentStyle.Render(k.key) + " " + dimStyle.Render(k.does) + "  "
+		if ansi.StringWidth(line+next) > a.width {
 			break
 		}
-		line += k
+		line += next
 	}
-	return "  " + dimStyle.Render(line)
+	return line
 }
 
 // logView fills at most room rows.
