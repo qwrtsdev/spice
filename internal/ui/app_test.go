@@ -192,13 +192,10 @@ func TestDragMovesTheNearestEnd(t *testing.T) {
 	r := newRig(t, Options{URL: "https://x.test/v", Start: "1:00:00", End: "2:00:00"})
 	r.app.Init()
 	r.until(stateReady)
-	r.app.View()
-	const top = 9 // the form starts somewhere down the terminal
 	ruler := r.app.ruler()
 	_, hi := ruler.clip()
-	r.app.Update(tea.MouseClickMsg{X: hi + margin, Y: top + rulerRow, Button: tea.MouseLeft})
-	r.app.Update(tea.CursorPositionMsg{X: 0, Y: top + r.app.cursorY})
-	r.app.Update(tea.MouseMotionMsg{X: margin + 60, Y: top + rulerRow, Button: tea.MouseLeft})
+	r.app.Update(tea.MouseClickMsg{X: hi + margin, Y: rulerRow, Button: tea.MouseLeft})
+	r.app.Update(tea.MouseMotionMsg{X: margin + 60, Y: rulerRow, Button: tea.MouseLeft})
 	r.app.Update(tea.MouseReleaseMsg{})
 	if want := ruler.timeAt(60); r.app.span().end != want || r.app.span().start != time.Hour {
 		t.Errorf("span = %+v; want end %v", r.app.span(), want)
@@ -207,8 +204,7 @@ func TestDragMovesTheNearestEnd(t *testing.T) {
 	if r.app.span().start != time.Hour {
 		t.Error("moving after letting go must do nothing")
 	}
-	r.app.Update(tea.MouseClickMsg{X: 20, Y: top + fieldRows[cutField], Button: tea.MouseLeft})
-	r.app.Update(tea.CursorPositionMsg{X: 0, Y: top + r.app.cursorY})
+	r.app.Update(tea.MouseClickMsg{X: 20, Y: fieldRows[cutField], Button: tea.MouseLeft})
 	if r.app.focus != cutField {
 		t.Error("a click should focus the row")
 	}
@@ -233,18 +229,43 @@ func TestSetupAppearsOnlyWhenNeeded(t *testing.T) {
 	}
 }
 
-func TestEverySceneFitsEveryWidth(t *testing.T) {
+func TestEverySceneFillsTheTerminal(t *testing.T) {
 	d := NewDemo(Options{Icons: "nerd"})
 	defer d.Close()
 	for i := range scenes {
-		for _, w := range []int{1, 20, 46, 80, 200} {
-			d.size = tea.WindowSizeMsg{Width: w, Height: 24}
+		for _, size := range []tea.WindowSizeMsg{{Width: 1, Height: 1}, {Width: 46, Height: 12}, {Width: 80, Height: 24}, {Width: 220, Height: 60}} {
 			d.show(i)
-			for _, line := range strings.Split(d.app.View().Content, "\n") {
-				if got := ansi.StringWidth(line); got > w {
-					t.Errorf("%s at %d columns: a line is %d wide", scenes[i].name, w, got)
+			d.app.handle(size)
+			d.app.showLog = true
+			lines := strings.Split(d.app.View().Content, "\n")
+			if len(lines) != size.Height {
+				t.Errorf("%s at %v: %d rows", scenes[i].name, size, len(lines))
+			}
+			for _, line := range lines {
+				if got := ansi.StringWidth(line); got > size.Width {
+					t.Errorf("%s at %v: a line is %d wide", scenes[i].name, size, got)
 				}
 			}
+			last := lines[len(lines)-1]
+			if size.Height == 12 && !strings.Contains(last, "e") {
+				t.Errorf("%s: no keys on the last row: %q", scenes[i].name, last)
+			}
 		}
+	}
+}
+
+// The mouse and the cursor find fields by row, so the rows must be right.
+func TestRowsMatchTheForm(t *testing.T) {
+	r := newRig(t, Options{URL: "https://x.test/v", Version: "9.9"})
+	r.app.Init()
+	r.until(stateReady)
+	lines := strings.Split(r.screen(), "\n")
+	for f, name := range []string{"Link", "Quality", "From", "To", "Cut"} {
+		if !strings.Contains(lines[fieldRows[f]], name) {
+			t.Errorf("row %d is %q, not %s", fieldRows[f], lines[fieldRows[f]], name)
+		}
+	}
+	if !strings.Contains(lines[rulerRow], "[=") || !strings.HasPrefix(lines[0], "  spice 9.9") {
+		t.Errorf("header %q, ruler %q", lines[0], lines[rulerRow])
 	}
 }

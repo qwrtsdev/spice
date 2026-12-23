@@ -31,7 +31,6 @@ const usage = `Spice downloads just the part of a video you want.
   -d, --dir FOLDER      folder to save in (default: this one)
       --icons SET       auto, nerd, plain or ascii
       --no-motion       turn animations off
-      --full-screen     use the whole terminal
       --setup           check and install the programs Spice needs
       --demo            look at every screen with made-up data
       --version         print the version
@@ -100,7 +99,7 @@ func run(opt ui.Options, mode mode) error {
 // parse accepts options before and after the link, which the flag package
 // alone does not.
 func parse(args []string) (ui.Options, mode, error) {
-	var opt ui.Options
+	opt := ui.Options{Version: version}
 	if i := slices.Index(args, "--"); i >= 0 {
 		opt.Extra = args[i+1:]
 		args = args[:i]
@@ -114,7 +113,6 @@ func parse(args []string) (ui.Options, mode, error) {
 	}
 	flags.StringVar(&opt.Icons, "icons", "auto", "")
 	flags.BoolVar(&opt.NoMotion, "no-motion", false, "")
-	flags.BoolVar(&opt.FullScreen, "full-screen", false, "")
 	flags.BoolVar(&opt.Setup, "setup", false, "")
 	flags.BoolVar(&demo, "demo", false, "")
 	flags.BoolVar(&showVersion, "version", false, "")

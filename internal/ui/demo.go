@@ -25,9 +25,12 @@ type Demo struct {
 	size  tea.WindowSizeMsg
 }
 
+// demoRows is the space the gallery needs under the app.
+const demoRows = 3
+
 // NewDemo builds the gallery.
 func NewDemo(opt Options) *Demo {
-	d := &Demo{opt: Options{Icons: opt.Icons, NoMotion: opt.NoMotion, FullScreen: opt.FullScreen}, send: func(tea.Msg) {}}
+	d := &Demo{opt: Options{Icons: opt.Icons, NoMotion: opt.NoMotion, Version: opt.Version}, send: func(tea.Msg) {}}
 	d.opt.Icons = pickIcons(opt.Icons).name
 	d.show(0)
 	return d
@@ -48,6 +51,9 @@ func (d *Demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		d.size = msg
+		msg.Height -= demoRows
+		_, cmd := d.app.Update(msg)
+		return d, cmd
 	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+n":
@@ -70,7 +76,6 @@ func (d *Demo) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 func (d *Demo) View() tea.View {
 	v := d.app.View()
 	if d.app.leaving {
-		v.Content = ""
 		return v
 	}
 	name := fmt.Sprintf("demo %d/%d  %s", d.index+1, len(scenes), scenes[d.index].name)
@@ -91,7 +96,7 @@ func (d *Demo) show(i int) tea.Cmd {
 	d.app = newApp(d.opt, b)
 	d.app.task, d.app.send = task+1, d.send
 	if d.size.Width > 0 {
-		d.app.handle(d.size)
+		d.app.handle(tea.WindowSizeMsg{Width: d.size.Width, Height: d.size.Height - demoRows})
 	}
 	scenes[d.index].set(d.app, b)
 	return d.app.tick()

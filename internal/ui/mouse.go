@@ -6,48 +6,32 @@ import (
 	tea "charm.land/bubbletea/v2"
 )
 
-// drag tracks the mouse on the ruler. The mouse reports screen rows, but Spice
-// sits somewhere in the middle of the terminal, so a click first asks where the
-// cursor is. That tells which row of the form was hit.
+// drag is the clip end being moved with the mouse.
 type drag struct {
-	waiting bool // for the cursor position
-	active  bool
-	down    bool
-	x, y    int
-	end     bool // moving To instead of From
+	active bool
+	end    bool // moving To instead of From
 }
 
-func (a *App) mouse(msg tea.Msg) tea.Cmd {
+func (a *App) mouse(msg tea.Msg) {
 	if a.state != stateReady {
-		return nil
+		return
 	}
-	d := &a.drag
 	switch msg := msg.(type) {
 	case tea.MouseClickMsg:
 		if msg.Button == tea.MouseLeft {
-			*d = drag{waiting: true, down: true, x: msg.X, y: msg.Y}
-			return tea.RequestCursorPosition
+			a.press(msg.X, msg.Y)
 		}
 	case tea.MouseMotionMsg:
-		if d.down {
-			d.x = msg.X
-		}
-		if d.active {
-			a.dragTo(d.x)
+		if a.drag.active {
+			a.dragTo(msg.X)
 		}
 	case tea.MouseReleaseMsg:
-		d.down, d.active = false, false
-	case tea.CursorPositionMsg:
-		if d.waiting {
-			d.waiting = false
-			a.press(d.y - (msg.Y - a.cursorY))
-		}
+		a.drag.active = false
 	}
-	return nil
 }
 
 // press handles a click on a row of the form.
-func (a *App) press(row int) {
+func (a *App) press(x, row int) {
 	for f, r := range fieldRows {
 		if r == row {
 			a.setFocus(field(f))
@@ -58,10 +42,9 @@ func (a *App) press(row int) {
 		return
 	}
 	lo, hi := a.ruler().clip()
-	x := a.drag.x - margin
-	a.drag.end = abs(x-hi) < abs(x-lo) || x > hi
-	a.drag.active = a.drag.down
-	a.dragTo(a.drag.x)
+	at := x - margin
+	a.drag = drag{active: true, end: abs(at-hi) < abs(at-lo) || at > hi}
+	a.dragTo(x)
 }
 
 func (a *App) dragTo(x int) {

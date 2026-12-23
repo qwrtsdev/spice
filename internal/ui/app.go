@@ -23,7 +23,7 @@ type Options struct {
 	Dir        string
 	Icons      string
 	NoMotion   bool
-	FullScreen bool
+	Version    string
 	Setup      bool
 	Extra      []string // passed straight to yt-dlp
 }
@@ -86,7 +86,6 @@ type App struct {
 	showLog  bool
 
 	drag     drag
-	cursorY  int
 	tools    setup.Status
 	setupRow int
 	manual   bool
@@ -213,8 +212,8 @@ func (a *App) handle(msg tea.Msg) tea.Cmd {
 		return a.key(msg)
 	case tea.PasteMsg:
 		return a.paste(msg)
-	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg, tea.CursorPositionMsg:
-		return a.mouse(msg)
+	case tea.MouseClickMsg, tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		a.mouse(msg)
 	case readMsg:
 		if msg.task == a.task {
 			a.finishRead(msg)
@@ -254,7 +253,7 @@ func (a *App) tick() tea.Cmd {
 }
 
 func (a *App) resize() {
-	room := max(min(a.width, maxWidth)-valueColumn-2, 10)
+	room := max(a.width-valueColumn-2, 10)
 	a.link.SetWidth(room)
 	a.from.SetWidth(min(room, noteColumn-valueColumn-3))
 	a.to.SetWidth(min(room, noteColumn-valueColumn-3))

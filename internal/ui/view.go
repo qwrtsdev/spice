@@ -18,48 +18,59 @@ import (
 
 // The form never moves: every row keeps its place from the first frame to the last.
 const (
-	maxWidth    = 84
-	maxRuler    = 72
 	margin      = 2
 	labelColumn = 4
 	valueColumn = 13
 	noteColumn  = 29
-	rulerRow    = 7
-	logRows     = 8
+	rulerRow    = 8
 )
 
 // fieldRows is the row of each field, in the order of the field constants.
-var fieldRows = [fieldCount]int{1, 9, 10, 11, 12}
+var fieldRows = [fieldCount]int{2, 10, 11, 12, 13}
 
+// View fills the terminal: the form on top, the keys on the last row, and the
+// log in between when it is open.
 func (a *App) View() tea.View {
-	var lines []string
-	var cursor *tea.Cursor
-	switch {
-	case a.leaving:
-		// The form is wiped; main prints what is worth keeping.
-	case a.state == stateSetup:
-		lines = a.setupView()
-	default:
-		lines, cursor = a.formView()
+	v := tea.NewView("")
+	v.AltScreen = true
+	if a.leaving {
+		return v
 	}
+	var top, below []string
+	var hints string
+	if a.state == stateSetup {
+		top, hints = a.setupView()
+	} else {
+		top, below, hints = a.formView(), a.status(), a.hints()
+		v.Cursor = a.cursor()
+	}
+	// In a short window the form gives way, so messages and keys stay visible.
+	lines := append([]string{a.header()}, top...)
+	lines = append(lines[:min(len(lines), max(a.height-len(below)-1, 0))], below...)
+	if room := a.height - len(lines) - 1; a.showLog && a.state != stateSetup && room > 1 {
+		lines = append(lines, a.logView(room)...)
+	}
+	for len(lines) < a.height-1 {
+		lines = append(lines, "")
+	}
+	lines = append(lines[:max(a.height-1, 0)], hints)
 	for i, l := range lines {
 		lines[i] = ansi.Truncate(l, max(a.width, 1), "")
 	}
-	v := tea.NewView(strings.Join(lines, "\n"))
-	v.AltScreen = a.opt.FullScreen
-	v.Cursor = cursor
-	if cursor != nil {
-		a.cursorY = cursor.Y
-	}
-	if a.state == stateReady && !a.leaving {
+	v.Content = strings.Join(lines, "\n")
+	if a.state == stateReady {
 		v.MouseMode = tea.MouseModeCellMotion
 	}
 	return v
 }
 
-func (a *App) formView() ([]string, *tea.Cursor) {
+func (a *App) header() string {
+	return "  " + brightStyle.Render("spice") + " " + dimStyle.Render(a.opt.Version)
+}
+
+func (a *App) formView() []string {
 	r := a.ruler()
-	lines := []string{
+	return []string{
 		"",
 		a.row(linkField, "Link", a.link.View(), ""),
 		"",
@@ -75,13 +86,12 @@ func (a *App) formView() ([]string, *tea.Cursor) {
 		a.row(cutField, "Cut", a.choiceView(a.cut), a.cutNote()),
 		"",
 	}
-	lines = append(lines, a.status()...)
-	lines = append(lines, a.hints())
-	if a.showLog {
-		lines = append(lines, a.logView(len(lines))...)
-	}
+}
+
+// cursor sits in the field being edited, also on choices, for screen readers.
+func (a *App) cursor() *tea.Cursor {
 	if !a.editing() {
-		return lines, nil
+		return nil
 	}
 	cursor := tea.NewCursor(0, 0)
 	if in := a.input(); in != nil {
@@ -89,7 +99,7 @@ func (a *App) formView() ([]string, *tea.Cursor) {
 	}
 	cursor.X += valueColumn
 	cursor.Y = fieldRows[a.focus]
-	return lines, cursor
+	return cursor
 }
 
 // editing reports whether the form takes input right now.
@@ -130,7 +140,7 @@ func (a *App) choiceView(c choice) string {
 func (a *App) title() string {
 	switch {
 	case a.video.Title != "":
-		return "  " + boldStyle.Render(ansi.Truncate(a.video.Title, max(min(a.width, maxWidth)-4, 1), "…"))
+		return "  " + boldStyle.Render(ansi.Truncate(a.video.Title, max(a.width-4, 1), "…"))
 	case a.state == stateReading:
 		return "  " + dimStyle.Render("Reading the link")
 	}
@@ -210,7 +220,7 @@ func (a *App) cutNote() string {
 // ruler collects what the line should show right now.
 func (a *App) ruler() ruler {
 	r := ruler{
-		icons: a.icons, width: max(min(a.width-2*margin, maxRuler), 12),
+		icons: a.icons, width: max(a.width-2*margin, 12),
 		duration: a.video.Duration, age: time.Since(a.since), motion: !a.opt.NoMotion,
 		fraction: max(a.update.Fraction, 0),
 	}
@@ -289,7 +299,7 @@ func (a *App) shorten(s string) string {
 // warning wraps a message, because error texts can be long.
 func (a *App) warning(style lipgloss.Style, icon, text string) []string {
 	var out []string
-	for i, l := range strings.Split(ansi.Wrap(text, max(min(a.width, maxWidth)-6, 10), ""), "\n") {
+	for i, l := range strings.Split(ansi.Wrap(text, max(a.width-6, 10), ""), "\n") {
 		if i == 0 {
 			l = icon + " " + l
 		} else {
@@ -391,10 +401,10 @@ func (a *App) hintLine(keys []string) string {
 	return "  " + dimStyle.Render(line)
 }
 
-func (a *App) logView(used int) []string {
-	out := []string{""}
+// logView fills at most room rows.
+func (a *App) logView(room int) []string {
 	if len(a.log) == 0 {
-		return append(out, "  "+dimStyle.Render("nothing in the log yet"))
+		return []string{"", "  " + dimStyle.Render("nothing in the log yet")}
 	}
 	wrap := func(lines []string) (rows []string) {
 		for _, l := range lines {
@@ -405,8 +415,9 @@ func (a *App) logView(used int) []string {
 		return rows
 	}
 	// The first line is the command itself; keep it in sight.
-	out = append(out, wrap(a.log[:1])...)
-	room := max(min(logRows, a.height-used-len(out)), 1)
+	out := append([]string{""}, wrap(a.log[:1])...)
+	out = out[:min(len(out), room)]
+	room -= len(out)
 	rest := wrap(a.log[max(len(a.log)-room, 1):])
 	return append(out, rest[max(len(rest)-room, 0):]...)
 }

@@ -76,8 +76,9 @@ func (a *App) installed(msg installedMsg) tea.Cmd {
 	return cmd
 }
 
-func (a *App) setupView() []string {
-	lines := []string{"", "  " + boldStyle.Render("Setup") + dimStyle.Render("  Spice works with these programs"), ""}
+// setupView is the setup screen and the keys that work on it.
+func (a *App) setupView() (lines []string, hints string) {
+	lines = []string{"", "  " + boldStyle.Render("Setup") + dimStyle.Render("  Spice works with these programs"), ""}
 	for _, t := range a.tools.Tools {
 		mark, where := okStyle.Render(a.icons.ok), dimStyle.Render(t.Path)
 		if t.Path == "" {
@@ -130,5 +131,5 @@ func (a *App) setupView() []string {
 	if len(missing) > 0 && a.tools.Ready() && !a.manual {
 		keys = append(keys, "esc skip")
 	}
-	return append(lines, a.hintLine(append(keys, "q quit")))
+	return lines, a.hintLine(append(keys, "q quit"))
 }
